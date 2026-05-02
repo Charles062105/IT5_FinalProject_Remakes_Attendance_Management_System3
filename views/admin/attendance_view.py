@@ -1,14 +1,7 @@
 """
-views/attendance_view.py
-=========================
+views/admin/attendance_view.py
+================================
 Attendance page — employee self-service clock panel + admin log table.
-Redesigned to match the DashboardView visual style exactly:
-  - Same card style, stat cards, table styling, badge pills, action buttons
-  - Same color tokens (TEAL / AMBER / RED / PURPLE)
-  - Same header/toolbar layout pattern
-  - Live clock panel for employees
-  - Full admin attendance log with Mark Present/Absent + Check-Out columns
-
 Part of the View layer in the MVC architecture.
 """
 
@@ -20,10 +13,10 @@ from PyQt6.QtWidgets import (
     QHeaderView, QAbstractItemView, QDateEdit, QComboBox,
 )
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QDate
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtGui import QColor
 
 
-# ── Colour tokens (identical to dashboard_view.py) ────────────────────────────
+# ── Colour tokens ─────────────────────────────────────────────────────────────
 TEAL         = "#1B9E8A"
 TEAL_LIGHT   = "#E1F5EE"
 TEAL_DARK    = "#0F6E56"
@@ -45,7 +38,7 @@ ROW_ALT      = "#F7FAFC"
 HDR_TEXT     = "#6B8FA8"
 
 
-# ── Shared helpers (mirrors dashboard_view.py) ────────────────────────────────
+# ── Shared helpers ────────────────────────────────────────────────────────────
 
 def _card() -> QFrame:
     f = QFrame()
@@ -55,7 +48,7 @@ def _card() -> QFrame:
     return f
 
 
-def _badge(parent: QWidget, status: str) -> QLabel:
+def _badge(parent, status: str) -> QLabel:
     colours = {
         "Present": (TEAL_LIGHT,  TEAL_DARK),
         "Late":    (AMBER_LIGHT, AMBER_DARK),
@@ -83,10 +76,10 @@ def _action_btn(parent, label, icon, bg, bg_light, bg_dark) -> QPushButton:
         f"QPushButton{{"
         f"  background:{bg_light};color:{bg_dark};"
         f"  border:1.5px solid {bg};border-radius:15px;"
-        f"  padding:0 14px;font-size:12px;font-weight:700;letter-spacing:0.2px;"
+        f"  padding:0 14px;font-size:12px;font-weight:700;"
         f"}}"
-        f"QPushButton:hover{{background:{bg};color:white;border:1.5px solid {bg_dark};}}"
-        f"QPushButton:pressed{{background:{bg_dark};color:white;border:1.5px solid {bg_dark};}}"
+        f"QPushButton:hover{{background:{bg};color:white;}}"
+        f"QPushButton:pressed{{background:{bg_dark};color:white;}}"
         f"QPushButton:disabled{{background:#F0F4F8;color:#AABFCC;border:1.5px solid #D8E5EE;}}"
     )
     return btn
@@ -142,7 +135,7 @@ def _pill_ctrl(widget: QWidget) -> QFrame:
     return frame
 
 
-# ── Mini stat card (same pattern as DashboardView.StatCard) ───────────────────
+# ── Mini stat card ────────────────────────────────────────────────────────────
 
 class _StatCard(QFrame):
     def __init__(self, label: str, value: int, accent: str, fill_pct: int = 0):
@@ -230,12 +223,18 @@ class AttendanceView(QScrollArea):
     Attendance page view.
 
     Signals:
-        time_in_requested():   Emitted when employee clicks Time In.
-        time_out_requested():  Emitted when employee clicks Time Out.
+        time_in_requested()         — employee clicks Time In
+        time_out_requested()        — employee clicks Time Out
+        mark_present_requested(int) — admin marks employee present (emp_id)
+        mark_absent_requested(int)  — admin marks employee absent  (emp_id)
+        checkout_requested(int)     — admin checks out employee    (emp_id)
     """
 
-    time_in_requested  = pyqtSignal()
-    time_out_requested = pyqtSignal()
+    time_in_requested      = pyqtSignal()
+    time_out_requested     = pyqtSignal()
+    mark_present_requested = pyqtSignal(int)
+    mark_absent_requested  = pyqtSignal(int)
+    checkout_requested     = pyqtSignal(int)
 
     def __init__(self, user_role: str, employee: dict | None,
                  history: list[dict], admin_log: list[dict]):
@@ -251,6 +250,7 @@ class AttendanceView(QScrollArea):
         self._build()
 
     # ── Top-level layout ──────────────────────────────────────────────────────
+
     def _build(self):
         container = QWidget()
         container.setStyleSheet("background:transparent;")
@@ -272,9 +272,6 @@ class AttendanceView(QScrollArea):
     # ── Stat rows ─────────────────────────────────────────────────────────────
 
     def _build_stat_row_employee(self) -> QWidget:
-        """Three mini-cards showing the employee's personal stats."""
-        rec = self.employee or {}
-        # Derive from history
         total   = len(self.history)
         present = sum(1 for r in self.history if r.get("status") in ("Present", "Late"))
         late    = sum(1 for r in self.history if r.get("status") == "Late")
@@ -294,11 +291,10 @@ class AttendanceView(QScrollArea):
         return row
 
     def _build_stat_row_admin(self) -> QWidget:
-        """Three mini-cards from today's admin log."""
         present = sum(1 for r in self.admin_log if r.get("status") in ("Present", "Late"))
         late    = sum(1 for r in self.admin_log if r.get("status") == "Late")
-        absent  = sum(1 for r in self.admin_log if r.get("status") == "Absent"
-                      or not r.get("status"))
+        absent  = sum(1 for r in self.admin_log
+                      if r.get("status") == "Absent" or not r.get("status"))
         total   = max(present + absent, 1)
 
         row = QWidget()
@@ -322,7 +318,6 @@ class AttendanceView(QScrollArea):
         lay.setContentsMargins(28, 28, 28, 28)
         lay.setSpacing(0)
 
-        # Card header (matches dashboard card header style)
         hdr = QHBoxLayout()
         title = QLabel("Time & Attendance")
         title.setStyleSheet(
@@ -332,21 +327,17 @@ class AttendanceView(QScrollArea):
         hdr.addWidget(title)
         hdr.addStretch()
 
-        # Status chip showing today's clock-in status
         today_rec = next(
             (r for r in self.history
              if r.get("date") == datetime.now().strftime("%Y-%m-%d")), None
         )
-        today_status = today_rec.get("status", "Not Clocked In") if today_rec else "Not Clocked In"
-        chip = _badge(None, today_status if today_status in ("Present", "Late", "Absent")
-                      else "Absent")
+        today_status = today_rec.get("status", "Absent") if today_rec else "Absent"
+        chip = _badge(None, today_status)
         chip.setText(today_status)
         hdr.addWidget(chip)
         lay.addLayout(hdr)
-
         lay.addSpacing(24)
 
-        # Clock display
         self._clock_lbl = QLabel("00:00:00")
         self._clock_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._clock_lbl.setStyleSheet(
@@ -361,18 +352,16 @@ class AttendanceView(QScrollArea):
             f"color:{MUTED};font-size:13px;background:transparent;border:none;"
         )
         lay.addWidget(self._date_lbl)
-
         lay.addSpacing(8)
 
-        # Check-in / check-out times row
         times_row = QHBoxLayout()
         times_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
         times_row.setSpacing(40)
 
         def _time_block(label: str, value: str) -> QWidget:
-            w   = QWidget()
+            w  = QWidget()
             w.setStyleSheet("background:transparent;")
-            wl  = QVBoxLayout(w)
+            wl = QVBoxLayout(w)
             wl.setContentsMargins(0, 0, 0, 0)
             wl.setSpacing(2)
             wl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -380,7 +369,6 @@ class AttendanceView(QScrollArea):
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setStyleSheet(
                 f"color:{MUTED};font-size:11px;font-weight:600;"
-                "text-transform:uppercase;letter-spacing:0.5px;"
                 "background:transparent;border:none;"
             )
             val = QLabel(value or "—")
@@ -397,21 +385,17 @@ class AttendanceView(QScrollArea):
         time_out_val = (today_rec.get("time_out", "") or "—") if today_rec else "—"
         hours_val    = str(today_rec.get("hours", "—") or "—") if today_rec else "—"
 
+        div_style = f"color:{BORDER};font-size:24px;background:transparent;border:none;"
         times_row.addWidget(_time_block("Check In",  time_in_val))
-        # Divider
-        div_lbl = QLabel("|")
-        div_lbl.setStyleSheet(f"color:{BORDER};font-size:24px;background:transparent;border:none;")
-        times_row.addWidget(div_lbl)
+        d1 = QLabel("|"); d1.setStyleSheet(div_style)
+        times_row.addWidget(d1)
         times_row.addWidget(_time_block("Check Out", time_out_val))
-        div_lbl2 = QLabel("|")
-        div_lbl2.setStyleSheet(f"color:{BORDER};font-size:24px;background:transparent;border:none;")
-        times_row.addWidget(div_lbl2)
+        d2 = QLabel("|"); d2.setStyleSheet(div_style)
+        times_row.addWidget(d2)
         times_row.addWidget(_time_block("Hours",     hours_val))
         lay.addLayout(times_row)
-
         lay.addSpacing(24)
 
-        # Action buttons row
         btn_row = QHBoxLayout()
         btn_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
         btn_row.setSpacing(12)
@@ -424,7 +408,6 @@ class AttendanceView(QScrollArea):
             f"QPushButton{{background:{TEAL};color:white;border:none;"
             "border-radius:21px;padding:0 28px;font-weight:700;font-size:14px;}}"
             f"QPushButton:hover{{background:{TEAL_DARK};}}"
-            f"QPushButton:pressed{{background:{TEAL_DARK};}}"
         )
         ti_btn.clicked.connect(self.time_in_requested.emit)
         btn_row.addWidget(ti_btn)
@@ -438,14 +421,12 @@ class AttendanceView(QScrollArea):
             f"border:1.5px solid {TEAL};"
             "border-radius:21px;padding:0 28px;font-weight:700;font-size:14px;}}"
             f"QPushButton:hover{{background:{TEAL};color:white;}}"
-            f"QPushButton:pressed{{background:{TEAL_DARK};color:white;}}"
         )
         to_btn.clicked.connect(self.time_out_requested.emit)
         btn_row.addWidget(to_btn)
 
         lay.addLayout(btn_row)
 
-        # Live clock
         self._tick()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -466,9 +447,7 @@ class AttendanceView(QScrollArea):
         lay.setContentsMargins(22, 20, 22, 20)
         lay.setSpacing(14)
 
-        # Toolbar
         hdr = QHBoxLayout()
-        hdr.setSpacing(8)
         title = QLabel("My Attendance History")
         title.setStyleSheet(
             f"color:{DARK};font-size:16px;font-weight:700;"
@@ -477,11 +456,9 @@ class AttendanceView(QScrollArea):
         hdr.addWidget(title)
         hdr.addStretch()
 
-        # Summary chips
         total   = len(self.history)
         present = sum(1 for r in self.history if r.get("status") in ("Present", "Late"))
-        chip_txt = f"{present}/{total} days present"
-        chip = QLabel(chip_txt)
+        chip = QLabel(f"{present}/{total} days present")
         chip.setFixedHeight(28)
         chip.setStyleSheet(
             f"background:{TEAL_LIGHT};color:{TEAL_DARK};"
@@ -490,7 +467,6 @@ class AttendanceView(QScrollArea):
         )
         hdr.addWidget(chip)
         lay.addLayout(hdr)
-
         lay.addWidget(self._build_history_table())
         return card
 
@@ -576,6 +552,7 @@ class AttendanceView(QScrollArea):
             "padding:0 16px;font-size:13px;font-weight:500;}}"
             f"QPushButton:hover{{background:{ROW_ALT};}}"
         )
+        refresh_btn.clicked.connect(self._refresh_log)
         hdr.addWidget(refresh_btn)
 
         exp_btn = QPushButton("↓  Export")
@@ -618,23 +595,26 @@ class AttendanceView(QScrollArea):
 
             eid = r.get("employee_id")
 
-            # Col 6 — Attendance toggle
+            # Col 6 — Mark Present / Mark Absent toggle
             if status in ("Present", "Late"):
                 tog = _mark_absent_btn()
                 tog.setToolTip("Mark as Absent today")
+                tog.clicked.connect(lambda _, e=eid: self._on_mark_absent(e))
             else:
                 tog = _mark_present_btn()
                 tog.setToolTip("Mark as Present today")
+                tog.clicked.connect(lambda _, e=eid: self._on_mark_present(e))
             table.setCellWidget(i, 6,
                 _cell_wrap(tog,
                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
 
-            # Col 7 — Shift / Check Out
+            # Col 7 — Check Out / Checked Out
             has_in  = bool(r.get("time_in"))
             has_out = bool(r.get("time_out"))
             if has_in and not has_out:
                 cobtn = _checkout_btn()
                 cobtn.setToolTip("Record Check Out for this employee")
+                cobtn.clicked.connect(lambda _, e=eid: self._on_checkout(e))
                 table.setCellWidget(i, 7,
                     _cell_wrap(cobtn,
                                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
@@ -647,7 +627,7 @@ class AttendanceView(QScrollArea):
         table.setFixedHeight(min(520, hdr_h + len(self.admin_log) * row_h + 4))
         return table
 
-    # ── Shared table factory (identical QSS to dashboard) ─────────────────────
+    # ── Shared table factory ──────────────────────────────────────────────────
 
     def _make_base_table(self, rows: int, headers: list[str]) -> QTableWidget:
         table = QTableWidget(rows, len(headers))
@@ -692,3 +672,28 @@ class AttendanceView(QScrollArea):
         it = QTableWidgetItem(str(text))
         it.setForeground(QColor(MUTED if muted else TEXT_COL))
         return it
+
+    # ── Action handlers ───────────────────────────────────────────────────────
+
+    def _on_mark_present(self, emp_id: int) -> None:
+        self.mark_present_requested.emit(emp_id)
+        QTimer.singleShot(0, self._refresh_log)
+
+    def _on_mark_absent(self, emp_id: int) -> None:
+        self.mark_absent_requested.emit(emp_id)
+        QTimer.singleShot(0, self._refresh_log)
+
+    def _on_checkout(self, emp_id: int) -> None:
+        self.checkout_requested.emit(emp_id)
+        QTimer.singleShot(0, self._refresh_log)
+
+    def _refresh_log(self) -> None:
+        """Reload data from DB and rebuild the entire view."""
+        from controllers.attendance_controller import AttendanceController
+        self.admin_log = AttendanceController.get_admin_log()
+        self._build()
+
+    def reload(self, admin_log: list[dict]) -> None:
+        """Called externally to push fresh data into the view."""
+        self.admin_log = admin_log
+        self._build()

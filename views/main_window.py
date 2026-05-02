@@ -25,10 +25,8 @@ from controllers.reports_controller    import ReportsController
 from controllers.schedule_controller   import ScheduleController
 from controllers.leave_controller      import LeaveController
 from controllers.pending_controller    import PendingController
-# ── NEW: profile imports ──────────────────────────────────────────────────────
 from controllers.profile_controller    import ProfileController
 from views.profile_panel_view          import ProfilePanel
-# ─────────────────────────────────────────────────────────────────────────────
 from models.user_model                 import UserModel
 
 import views.admin    as admin_views
@@ -58,9 +56,7 @@ class MainWindow(QMainWindow):
         self._on_logout      = on_logout_callback
         self._pages: dict[str, QWidget] = {}
         self._is_admin       = user.get("role") == "admin"
-        # ── NEW ──────────────────────────────────────────────────────────────
         self._profile_panel  = None
-        # ─────────────────────────────────────────────────────────────────────
 
         self.setWindowTitle("AttendPro")
         self.setMinimumSize(1200, 780)
@@ -92,9 +88,7 @@ class MainWindow(QMainWindow):
 
         self._sidebar.nav_clicked.connect(self._navigate)
         self._sidebar.logout_clicked.connect(self._logout)
-        # ── NEW ──────────────────────────────────────────────────────────────
         self._sidebar.profile_clicked.connect(self._open_profile_panel)
-        # ─────────────────────────────────────────────────────────────────────
         root.addWidget(self._sidebar)
 
         right = QWidget()
@@ -261,6 +255,21 @@ class MainWindow(QMainWindow):
 
             view.time_in_requested.connect(on_time_in)
             view.time_out_requested.connect(on_time_out)
+
+            if self._is_admin:
+                def _att_refresh():
+                    view.reload(AttendanceController.get_admin_log())
+
+                view.mark_present_requested.connect(
+                    lambda eid: (DashboardController.mark_employee_present(eid),
+                                 _att_refresh()))
+                view.mark_absent_requested.connect(
+                    lambda eid: (DashboardController.mark_employee_absent(eid),
+                                 _att_refresh()))
+                view.checkout_requested.connect(
+                    lambda eid: (DashboardController.checkout_employee(eid),
+                                 _att_refresh()))
+
             return view
 
         elif key == "employees":
@@ -330,8 +339,10 @@ class MainWindow(QMainWindow):
                 ok, msg = LeaveController.apply_leave(uid, leave_type, start, end, duration, reason)
                 _refresh_leaves() if ok else QMessageBox.warning(self, "Error", msg)
 
-            view.approve_requested.connect(lambda lid: (LeaveController.approve_leave(lid), _refresh_leaves()))
-            view.reject_requested.connect(lambda lid: (LeaveController.reject_leave(lid), _refresh_leaves()))
+            view.approve_requested.connect(
+                lambda lid: (LeaveController.approve_leave(lid), _refresh_leaves()))
+            view.reject_requested.connect(
+                lambda lid: (LeaveController.reject_leave(lid), _refresh_leaves()))
             view.apply_requested.connect(on_apply)
             return view
 
@@ -352,15 +363,15 @@ class MainWindow(QMainWindow):
                 _refresh_pending()
 
             view.approve_requested.connect(on_approve)
-            view.reject_requested.connect(lambda uid_: (PendingController.reject_user(uid_), _refresh_pending()))
+            view.reject_requested.connect(
+                lambda uid_: (PendingController.reject_user(uid_), _refresh_pending()))
             return view
 
         return None
 
-    # ── NEW: Profile panel methods ────────────────────────────────────────────
+    # ── Profile panel ─────────────────────────────────────────────────────────
 
     def _open_profile_panel(self) -> None:
-        """Fetch profile data and show the slide-in profile panel."""
         if self._profile_panel is not None:
             self._profile_panel.close_panel()
             self._profile_panel = None
@@ -374,7 +385,6 @@ class MainWindow(QMainWindow):
         panel.show_panel()
 
     def _save_profile(self, name: str, phone: str) -> None:
-        """Persist profile changes via the ProfileController."""
         ok, msg = ProfileController.update_profile(self.user["id"], name, phone)
         if ok:
             self.user["name"] = name
